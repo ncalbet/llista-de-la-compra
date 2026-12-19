@@ -74,6 +74,23 @@
     .tarea:focus{border-color:var(--cl);}
     .pinfo{font-size:12px;color:#999;margin-bottom:9px;}
     .pbtn{width:100%;padding:12px;border:none;border-radius:11px;color:white;font-size:15px;font-weight:600;}
+    .hbtns{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;}
+    .hbtns .ebtn{margin-bottom:0;}
+    .tqpanel{background:white;border-radius:13px;padding:13px;margin-bottom:16px;box-shadow:0 4px 12px rgba(0,0,0,.06);--cl:#16a085;}
+    .inp.sm{padding:9px 11px;border-radius:10px;}
+    .tqrow{display:flex;gap:6px;margin-bottom:6px;align-items:center;}
+    .tqrow .inp{min-width:0;}
+    .inp.pr{flex:0 0 92px;text-align:right;}
+    .inp.bad{border-color:#e74c3c;}
+    .tqimg{width:100%;border-radius:10px;margin:8px 0;}
+    .tqsum{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:#555;margin-top:8px;}
+    .tqavis{font-size:12px;min-height:16px;margin:6px 0 10px;color:#e67e22;}
+    .tqbtns{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:6px;}
+    .tq{background:white;border-radius:11px;box-shadow:0 2px 8px rgba(0,0,0,.06);margin-bottom:5px;overflow:hidden;border-left:4px solid #16a085;}
+    .tqh{width:100%;display:flex;align-items:center;gap:9px;padding:10px 13px;background:none;border:none;font-size:14px;text-align:left;color:#333;}
+    .tqli{display:flex;justify-content:space-between;gap:10px;padding:5px 13px;font-size:13px;border-top:1px solid #f4f4f4;color:#444;}
+    .tqli span:last-child{white-space:nowrap;}
+    .tqft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 13px;font-size:11px;color:#999;border-top:1px solid #eee;}
   </style>
 </head>
 <body>
@@ -130,7 +147,7 @@ const catMem=nom=>{
 };
 
 // ESTAT
-let S={screen:"boot",email:"",authErr:"",authBusy:false,usuari:null,prod:[],emrg:[],hist:[],freq:{},text:"",catS:null,catManual:false,showCP:false,showF:false,showP:false,paste:"",ok:null,openId:null,loading:true,tab:"normal",sugs:[],err:null};
+let S={screen:"boot",email:"",authErr:"",authBusy:false,usuari:null,prod:[],emrg:[],hist:[],tiq:[],tq:null,openTq:null,delTq:null,freq:{},text:"",catS:null,catManual:false,showCP:false,showF:false,showP:false,paste:"",ok:null,openId:null,loading:true,tab:"normal",sugs:[],err:null};
 
 // FIREBASE
 const fbApp=initializeApp(FB_CFG);
@@ -158,6 +175,7 @@ function connectar(){
   _unsubs.push(onValue(ref(db,"emergencia"),s=>{S.emrg=s.val()?Object.values(s.val()):[];draw();},onErr));
   _unsubs.push(onValue(ref(db,"historial"),s=>{S.hist=s.val()?Object.values(s.val()):[];draw();},onErr));
   _unsubs.push(onValue(ref(db,"frequents"),s=>{S.freq=s.val()||{};draw();},onErr));
+  _unsubs.push(onValue(ref(db,"tiquets"),s=>{S.tiq=s.val()?Object.values(s.val()):[];draw();},onErr));
 }
 // AUTENTICACIÓ
 function msgAuth(e){
@@ -180,7 +198,8 @@ function entrar(){
 }
 function sortir(){
   _unsubs.forEach(u=>u());_unsubs=[];
-  S.usuari=null;S.prod=[];S.emrg=[];S.hist=[];S.freq={};S.err=null;S.ok=null;S.paste="";S.showP=false;
+  tqTanca();
+  S.usuari=null;S.prod=[];S.emrg=[];S.hist=[];S.tiq=[];S.openTq=null;S.delTq=null;S.freq={};S.err=null;S.ok=null;S.paste="";S.showP=false;
   signOut(auth).catch(e=>{S.err="No s'ha pogut tancar la sessió: "+(e.message||e.code);draw();});
 }
 function getLlista(){return S.tab==="emergencia"?S.emrg:S.prod;}
@@ -273,6 +292,167 @@ function exportar(){
   });
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.join("\n")],{type:"text/csv;charset=utf-8;"}));a.download="historial-compra.csv";a.click();
 }
+
+// TIQUETS: foto -> text (Tesseract.js, dins del navegador, sense cap servidor) -> línies producte/preu.
+// La foto no surt del mòbil ni es desa: a Firebase només hi va el text revisat. Preus en cèntims.
+const TESS_URL="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const MAX_FOTO=2000; // costat llarg màxim en píxels: més gran no llegeix millor i penja mòbils
+const fmtN=c=>(c/100).toFixed(2).replace(".",",");
+const eur=c=>fmtN(c)+" €";
+const pN=s=>{s=String(s??"").replace(/[\s€]/g,"").replace(",",".");return/^-?\d+(\.\d{1,2})?$/.test(s)?Math.round(parseFloat(s)*100):null;};
+const avui=()=>{const d=new Date();return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;};
+// Línies que porten import però no són productes
+const NO_PROD=/sub\s*total|\biva\b|i\.v\.a|base\s+imp|\bcuota\b|\bquota\b|efectiu|efectivo|\bcanvi\b|\bcambio\b|targeta|tarjeta|\bvisa\b|mastercard|entregat|entregado|\bimporte?\b|pagat|pagado|devoluci|\bnif\b|\bcif\b|\btel(\b|[eéè]f)|factura|operaci|autori[tz]|contactless|saldo|\bpunts\b|\bpuntos\b|ahorro|estalvi/i;
+// Restes d'unitats i quantitats: el que queda d'una línia de pes ("0,866 kg x 1,99 €/kg")
+const UNITATS=/\b(kg|gr?|l|ml|cl|uds?|u|x|eur|unitats?|unidad(es)?)\b|€|\/|\*|\bx\d/gi;
+function llegirTiquet(txt){
+  const L=String(txt).split(/\r?\n/).map(s=>s.replace(/\s+/g," ").trim()).filter(Boolean);
+  let botiga="",data=null,total=null,pend=null;const linies=[];
+  const PREU=/(-?\d{1,4}[.,]\d{2})(?![\d.,]*\d)/g; // 1,78 · 12.50 · -0,30 (no 0,866 kg)
+  for(const s of L){
+    if(!data){
+      const m=s.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})\b/);
+      if(m){
+        const d=+m[1],me=+m[2],a=m[3].length===2?2000+(+m[3]):+m[3];
+        if(d>=1&&d<=31&&me>=1&&me<=12&&a>=2020&&a<=new Date().getFullYear()+1)
+          data=`${a}-${String(me).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+      }
+    }
+    const ps=[...s.matchAll(PREU)];
+    if(!ps.length){
+      if(/total/i.test(s)&&!/sub\s*total/i.test(s)&&linies.length)break; // total sense import llegit
+      if(!botiga&&!linies.length&&/\p{L}{3}/u.test(s))botiga=cap(s.replace(/[,(|].*$/,"").replace(/\b[a-z]-?\d{7,8}\b.*$/i,"").trim().toLowerCase()).slice(0,40);
+      const prod=/\p{L}{3}/u.test(s)&&!NO_PROD.test(s);
+      // Import il·legible: l'OCR sovint llegeix la coma com un 5 ("2,75" -> "2575"). La línia es
+      // queda amb el preu buit (en vermell) i el número llegit com a pista, perquè el corregiu
+      const m=s.match(/^(.*\p{L}.*?)\s+(\d{3,5})$/u);
+      if(prod&&m&&(linies.length||/^\d/.test(s))){
+        const nom=m[1].replace(/^\d+([.,]\d+)?\s*(?:[xX*]\s+)?(?=\p{L})/u,"").trim();
+        if(nom){linies.push({nom:cap(nom.toLowerCase()).slice(0,60),cts:null,raw:m[2]});pend=null;continue;}
+      }
+      // Producte a pes: el nom va sol i el preu arriba a la línia següent
+      pend=prod?s:null;
+      continue;
+    }
+    const ult=ps[ps.length-1],cts=Math.round(parseFloat(ult[1].replace(",","."))*100);
+    if(/total/i.test(s)&&!/sub\s*total/i.test(s)){total=cts;break;} // després del total ja no hi ha productes
+    if(NO_PROD.test(s)){pend=null;continue;}
+    let nom=s.slice(0,ult.index).replace(PREU,"").replace(/^\d+([.,]\d+)?\s*(?:[xX*]\s+)?(?=\p{L})/u,"");
+    const net=nom.replace(UNITATS," ").replace(/[\d.,:;()%-]/g," ").trim();
+    if(!/\p{L}{2}/u.test(net)){ // línia de pes o quantitat: el preu és del producte d'abans
+      if(!pend)continue;
+      nom=pend;
+    }
+    pend=null;
+    nom=nom.replace(/[^\p{L}\p{N})%]+$/u,"").replace(/^[^\p{L}\p{N}]+/u,"").replace(/\s+/g," ").trim();
+    if(!nom)continue;
+    linies.push({nom:cap(nom.toLowerCase()).slice(0,60),cts});
+  }
+  return{botiga,data,total,linies};
+}
+let tessP=null,tqWorker=null,tqTok=0;
+function carregaTess(){
+  if(window.Tesseract)return Promise.resolve(window.Tesseract);
+  return tessP??=new Promise((ok,ko)=>{
+    const s=document.createElement("script");s.src=TESS_URL;
+    s.onload=()=>ok(window.Tesseract);
+    s.onerror=()=>{tessP=null;s.remove();ko(new Error("no s'ha pogut baixar el lector. Comprova la connexió."));};
+    document.head.appendChild(s);
+  });
+}
+async function prepFoto(url){
+  const img=new Image();img.src=url;await img.decode(); // el navegador ja hi aplica la rotació de la càmera
+  const k=Math.min(1,MAX_FOTO/Math.max(img.naturalWidth,img.naturalHeight));
+  const cv=document.createElement("canvas");cv.width=Math.round(img.naturalWidth*k);cv.height=Math.round(img.naturalHeight*k);
+  const x=cv.getContext("2d");x.drawImage(img,0,0,cv.width,cv.height);
+  const d=x.getImageData(0,0,cv.width,cv.height),p=d.data; // escala de grisos
+  for(let i=0;i<p.length;i+=4){const y=.299*p[i]+.587*p[i+1]+.114*p[i+2];p[i]=p[i+1]=p[i+2]=y;}
+  x.putImageData(d,0,0);
+  return cv;
+}
+function setProg(t){if(S.tq)S.tq.prog=t;const e=document.getElementById("tqprog");if(e)e.textContent=t;}
+function tqTanca(){
+  tqTok++;
+  if(tqWorker){tqWorker.terminate().catch(()=>{});tqWorker=null;}
+  if(S.tq?.img)URL.revokeObjectURL(S.tq.img);
+  S.tq=null;
+}
+async function llegirFoto(file){
+  if(!file)return;
+  if(file.type&&!file.type.startsWith("image/")){S.err="Això no és una imatge.";draw();return;}
+  tqTanca();
+  const tok=tqTok;
+  S.tq={estat:"llegint",prog:"Preparant la foto…",img:URL.createObjectURL(file),showImg:false};S.err=null;S.ok=null;draw();
+  try{
+    const cv=await prepFoto(S.tq.img);
+    if(tok!==tqTok)return;
+    setProg("Baixant el lector (la primera vegada triga una mica)…");
+    const T=await carregaTess();
+    if(tok!==tqTok)return;
+    const w=await T.createWorker(["spa","cat"],1,{logger:m=>{
+      if(tok!==tqTok)return;
+      if(m.status==="recognizing text")setProg(`Llegint el tiquet… ${Math.round((m.progress||0)*100)}%`);
+      else if(/language/i.test(m.status))setProg("Baixant els idiomes (només la primera vegada)…");
+    }});
+    if(tok!==tqTok){w.terminate();return;}
+    tqWorker=w;
+    await w.setParameters({tessedit_pageseg_mode:"4",preserve_interword_spaces:"1"}); // 4: una columna, files senceres
+    const {data:res}=await w.recognize(cv);
+    if(tok!==tqTok)return;
+    w.terminate().catch(()=>{});tqWorker=null;
+    const r=llegirTiquet(res.text||"");
+    Object.assign(S.tq,{estat:"revisio",botiga:r.botiga,data:r.data||avui(),total:r.total!=null?fmtN(r.total):"",
+      linies:r.linies.length?r.linies.map(l=>l.cts===null?{nom:l.nom,preu:"",ph:l.raw+"?"}:{nom:l.nom,preu:fmtN(l.cts)}):[{nom:"",preu:""}],buit:!r.linies.length});
+    draw();
+  }catch(e){
+    if(tok!==tqTok)return;
+    tqTanca();S.err="No s'ha pogut llegir el tiquet: "+(e?.message||e);draw();
+  }
+}
+// Suma, avisos i preus il·legibles, sense redibuixar (no es perd el focus mentre s'escriu)
+function tqRecalc(){
+  if(S.tq?.estat!=="revisio")return;
+  let suma=0,dolents=0;
+  S.tq.linies.forEach((l,i)=>{
+    const v=pN(l.preu),buida=!l.nom.trim()&&!l.preu.trim(),bad=!buida&&v===null;
+    if(v!==null)suma+=v;if(bad)dolents++;
+    document.querySelector(`[data-tql="${i}"][data-k="preu"]`)?.classList.toggle("bad",bad);
+  });
+  const t=pN(S.tq.total),tb=S.tq.total.trim()!==""&&t===null;
+  document.querySelector('[data-tqf="total"]')?.classList.toggle("bad",tb);
+  let av="";
+  if(dolents)av=`Hi ha ${dolents===1?"un preu":dolents+" preus"} que no s'entén (en vermell). Escriu-lo com 1,25.`;
+  else if(t!==null&&t!==suma)av=`No quadra amb el total: ${t>suma?"hi falten "+eur(t-suma):"hi sobren "+eur(suma-t)}. Mira la foto: potser falta una línia o hi ha un preu mal llegit.`;
+  const e1=document.getElementById("tqsuma");if(e1)e1.textContent=eur(suma);
+  const e2=document.getElementById("tqavis");if(e2)e2.textContent=av;
+}
+function tqDesa(){
+  const q=S.tq;if(q?.estat!=="revisio")return;
+  const linies=[];
+  for(const l of q.linies){
+    const nom=l.nom.trim(),v=pN(l.preu);
+    if(!nom&&!l.preu.trim())continue;
+    if(v===null){S.err=`El preu de «${nom||"una línia"}» no s'entén. Escriu-lo com 1,25.`;draw();return;}
+    linies.push({nom:nom||"?",cts:v});
+  }
+  if(!linies.length){S.err="El tiquet no té cap línia amb preu.";draw();return;}
+  const suma=linies.reduce((a,l)=>a+l.cts,0);
+  const t=q.total.trim()?pN(q.total):suma;
+  if(t===null){S.err="El total no s'entén. Escriu-lo com 34,50 o deixa'l buit.";draw();return;}
+  const dia=q.data||avui();
+  const [a,m,d]=dia.split("-").map(Number);
+  const ts=dia===avui()?Date.now():new Date(a,m-1,d,12).getTime();
+  const tk={id:uid(),botiga:q.botiga.trim().slice(0,40),ts,total:t,linies,usuari:NOMS[S.usuari]};
+  S.tiq=[...S.tiq,tk];S.openTq=tk.id;S.err=null;
+  S.ok=`✓ Tiquet desat: ${linies.length} ${linies.length===1?"línia":"línies"}, ${eur(t)}`;
+  tqTanca();draw();
+  fbSync("tiquets/"+tk.id,tk);
+}
+function tqEsborra(id){
+  if(S.delTq!==id){S.delTq=id;draw();return;} // primer toc: demana confirmació al mateix botó
+  S.delTq=null;S.tiq=S.tiq.filter(t=>t.id!==id);draw();
+  fbSync("tiquets/"+id,null);
+}
 function calcSugs(q){
   if(q.length<2)return[];
   const al=new Set(getLlista().filter(p=>!p.comprat).map(p=>nrm(p.nom)));
@@ -294,6 +474,7 @@ function draw(){
   document.getElementById("R").innerHTML=
     S.screen==="boot"?`<div class="center"><div class="ld">Carregant…</div></div>`:
     S.screen==="login"?hLogin():hApp();
+  if(S.screen==="app"&&S.tab==="historial")tqRecalc();
   if(S.screen==="app"&&S.tab!=="historial"){
     const inp=document.getElementById("inp");
     if(inp){inp.value=S.text;inp.style.setProperty("--cl",COL[S.usuari]);}
@@ -329,18 +510,26 @@ function hApp(){
   const tabs=`<div class="tabs">${tabDef.map(t=>`<button class="tab${S.tab===t.id?" on":""}" data-tab="${t.id}" style="--cl:${t.cl};--bg:${t.cl}18">${t.l}</button>`).join("")}</div>`;
 
   if(isH){
-    let h="";
-    if(!S.hist.length){h=`<div class="empty"><div style="font-size:44px;margin-bottom:10px">📋</div><p>Encara no hi ha historial.<br>Apareixerà quan netegeu la llista.</p></div>`;}
+    const busy=S.tq?.estat==="llegint";
+    let h=`<div class="hbtns">${S.hist.length?`<button class="ebtn" data-action="export">⬇️ Exportar a Excel</button>`:""}
+      <button class="ebtn" data-action="tqfoto" style="border-color:#16a085;background:#16a08515;color:#16a085"${S.tq?" disabled":""}>📷 Afegir un tiquet</button>
+      <input type="file" id="tqfile" accept="image/*" hidden/></div>`;
+    h+=hTq();
+    if(!S.hist.length&&!S.tiq.length){h+=`<div class="empty"><div style="font-size:44px;margin-bottom:10px">📋</div><p>Encara no hi ha historial.<br>Apareixerà quan netegeu la llista o hi afegiu un tiquet.</p></div>`;}
     else{
-      h+=`<button class="ebtn" data-action="export">⬇️ Exportar a Excel</button>`;
+      // productes i tiquets, junts per dia (el tiquet surt amb la data que porta impresa)
       const g={},opts={weekday:"long",day:"numeric",month:"long"};
-      [...S.hist].sort((a,b)=>b.ts-a.ts).forEach(h2=>{const d=new Date(h2.ts).toLocaleDateString("ca-ES",opts);if(!g[d])g[d]=[];g[d].push(h2);});
-      h+=Object.entries(g).map(([dia,its])=>`<div style="margin-bottom:16px"><div class="hd">📅 ${dia}<div class="hl"></div></div>
-        ${its.map(x=>{const c=gc(x.cat),bc=x.usuari==="Néstor"?"#667eea":"#f5576c",hr=new Date(x.ts).toLocaleTimeString("ca-ES",{hour:"2-digit",minute:"2-digit"});
+      [...S.hist.map(x=>({k:"p",ts:x.ts,x})),...S.tiq.map(x=>({k:"t",ts:x.ts,x}))].sort((a,b)=>b.ts-a.ts)
+        .forEach(e=>{const d=new Date(e.ts).toLocaleDateString("ca-ES",opts);if(!g[d])g[d]={t:[],p:[]};g[d][e.k].push(e.x);});
+      h+=Object.entries(g).map(([dia,{t,p}])=>`<div style="margin-bottom:16px"><div class="hd">📅 ${dia}<div class="hl"></div></div>
+        ${t.map(hTiquet).join("")}
+        ${p.map(x=>{const c=gc(x.cat),bc=x.usuari==="Néstor"?"#667eea":"#f5576c",hr=new Date(x.ts).toLocaleTimeString("ca-ES",{hour:"2-digit",minute:"2-digit"});
         return`<div class="hi"><span>${c.e}</span><span style="flex:1;font-size:14px">${esc(x.nom)}</span><span class="bdg" style="background:${bc}20;color:${bc}">${esc(x.usuari)}</span><span style="font-size:11px;color:#bbb">${hr}</span></div>`;}).join("")}
       </div>`).join("");
     }
-    return hdr+`<div class="main">${tabs}${h}</div>`;
+    const errBx=S.err?`<div class="errbx"><span>${esc(S.err)}</span><button data-action="clrerr">✕</button></div>`:"";
+    const okBx=S.ok?`<div class="okbx"><span>${esc(S.ok)}</span><button data-action="clrok">✕</button></div>`:"";
+    return hdr+`<div class="main">${tabs}${errBx}${okBx}${h}</div>`;
   }
 
   // Input
@@ -399,6 +588,39 @@ function hApp(){
   const okBx=S.ok?`<div class="okbx"><span>${esc(S.ok)}</span><button data-action="clrok">✕</button></div>`:"";
   return hdr+`<div class="main">${tabs}${errBx}${okBx}${body}</div>`;
 }
+// Tiquet que s'està llegint o revisant
+function hTq(){
+  const q=S.tq;if(!q)return"";
+  if(q.estat==="llegint")return`<div class="tqpanel"><div class="slbl">🧾 Tiquet</div>
+    <p class="pinfo" id="tqprog">${esc(q.prog)}</p>
+    <button class="clrbtn" data-action="tqcancel">Cancel·lar</button></div>`;
+  const fot=`<button class="clrbtn" data-action="tqimg">${q.showImg?"Amagar la foto ▲":"Veure la foto ▼"}</button>${q.showImg?`<img class="tqimg" src="${esc(q.img)}" alt="Foto del tiquet"/>`:""}`;
+  return`<div class="tqpanel"><div class="slbl">🧾 Revisa el tiquet</div>
+    <p class="pinfo">${q.buit?"No hi he sabut trobar cap preu: escriu les línies a mà o torna-ho a provar amb una foto més plana i ben il·luminada.":"Corregeix el que s'hagi llegit malament i esborra el que no sigui un producte."} La foto no es desa: només el text.</p>
+    <div style="margin-bottom:10px">${fot}</div>
+    <div class="tqrow"><input class="inp sm" data-tqf="botiga" placeholder="Botiga" value="${esc(q.botiga)}" style="flex:1"/><input class="inp sm" type="date" data-tqf="data" value="${esc(q.data)}" style="flex:0 0 150px"/></div>
+    <div class="slbl" style="margin-top:10px">Producte i preu (€)</div>
+    ${q.linies.map((l,i)=>`<div class="tqrow"><input class="inp sm" data-tql="${i}" data-k="nom" placeholder="Producte" value="${esc(l.nom)}" style="flex:1"/><input class="inp sm pr" data-tql="${i}" data-k="preu" inputmode="decimal" placeholder="${esc(l.ph||"0,00")}" value="${esc(l.preu)}"/><button class="delbtn" data-action="tqdel" data-i="${i}" aria-label="Treure la línia">×</button></div>`).join("")}
+    <button class="clrbtn" data-action="tqadd">+ Afegir una línia</button>
+    <div class="tqsum"><span>Suma de les línies</span><b id="tqsuma"></b></div>
+    <div class="tqsum"><span>Total del tiquet</span><input class="inp sm pr" data-tqf="total" inputmode="decimal" placeholder="Total" value="${esc(q.total)}"/></div>
+    <p class="tqavis" id="tqavis"></p>
+    <button class="pbtn" style="background:#16a085" data-action="tqdesa">Desar el tiquet</button>
+    <div class="tqbtns"><span></span><button class="clrbtn" data-action="tqcancel">Cancel·lar</button></div>
+  </div>`;
+}
+// Tiquet desat, dins del seu dia a l'historial: plegat mostra botiga i total; obert, les línies
+function hTiquet(t){
+  const ob=S.openTq===t.id,li=t.linies?Object.values(t.linies):[];
+  const bc=t.usuari==="Néstor"?"#667eea":"#f5576c";
+  return`<div class="tq"><button class="tqh" data-action="tqopen" data-id="${esc(t.id)}"><span>🧾</span>
+    <span style="flex:1">${esc(t.botiga||"Tiquet")} <span style="font-size:11px;color:#aaa">· ${li.length} ${li.length===1?"línia":"línies"}</span></span>
+    <b>${eur(t.total||0)}</b><span style="font-size:11px;color:#aaa">${ob?"▲":"▼"}</span></button>
+    ${ob?`${li.map(l=>`<div class="tqli"><span>${esc(l.nom)}</span><span>${eur(l.cts||0)}</span></div>`).join("")}
+    <div class="tqft"><span>Desat per <b style="color:${bc}">${esc(t.usuari)}</b></span>
+    <button class="clrbtn" data-action="tqesb" data-id="${esc(t.id)}"${S.delTq===t.id?' style="border-color:#e74c3c;color:#e74c3c"':""}>${S.delTq===t.id?"Toca per confirmar":"Esborrar el tiquet"}</button></div>`:""}
+  </div>`;
+}
 function hItem(p){
   const cat=gc(p.cat),bc=p.usuari==="Néstor"?"#667eea":"#f5576c",ob=S.openId===p.id;
   return`<div class="item${p.comprat?" dn":""}">
@@ -442,10 +664,28 @@ document.addEventListener("click",e=>{
   else if(a==="netejar")netejar();
   else if(a==="export")exportar();
   else if(a==="clrerr"){S.err=null;draw();}
+  else if(a==="tqfoto"){if(!S.tq)document.getElementById("tqfile")?.click();}
+  else if(a==="tqcancel"){tqTanca();draw();}
+  else if(a==="tqimg"){if(S.tq){S.tq.showImg=!S.tq.showImg;draw();}}
+  else if(a==="tqadd"){if(S.tq?.estat==="revisio"){S.tq.linies.push({nom:"",preu:""});draw();document.querySelector(`[data-tql="${S.tq.linies.length-1}"][data-k="nom"]`)?.focus();}}
+  else if(a==="tqdel"){if(S.tq?.estat==="revisio"){S.tq.linies.splice(+ab.dataset.i,1);if(!S.tq.linies.length)S.tq.linies.push({nom:"",preu:""});draw();}}
+  else if(a==="tqdesa")tqDesa();
+  else if(a==="tqopen"){S.openTq=S.openTq===ab.dataset.id?null:ab.dataset.id;S.delTq=null;draw();}
+  else if(a==="tqesb")tqEsborra(ab.dataset.id);
+});
+document.addEventListener("change",e=>{
+  if(e.target.id!=="tqfile")return;
+  const f=e.target.files?.[0];e.target.value="";
+  llegirFoto(f);
 });
 
 document.addEventListener("input",e=>{
   if(e.target.id==="enganxa"){S.paste=e.target.value;return;}
+  const tf=e.target.dataset?.tqf,tl=e.target.dataset?.tql;
+  if(S.tq?.estat==="revisio"&&(tf||tl!==undefined)){
+    if(tf)S.tq[tf]=e.target.value;else if(S.tq.linies[+tl])S.tq.linies[+tl][e.target.dataset.k]=e.target.value;
+    tqRecalc();return;
+  }
   if(e.target.id!=="inp")return;
   S.text=e.target.value;
   const q=nrm(S.text);
